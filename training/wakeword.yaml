@@ -1,0 +1,61 @@
+# =============================================================================
+# German wake-word training config (livekit-wakeword 2.x)
+# =============================================================================
+#
+# Trigger phrase "Heh Franz" (German spelling, pronounced like "hey franz").
+# The deployed app loads the exported model under the neutral default name
+# "wakeword" (models/wakeword.onnx).
+#
+# Trained OFF-device on a fast machine; the Pi 3 only runs inference on the
+# exported ONNX model. Recipe (requires LiveKit Cloud credentials for TTS):
+#
+#   uv tool install "livekit-wakeword[train]"
+#   livekit-wakeword setup -c training/wakeword.yaml --eval   # data + test set
+#   livekit-wakeword train -c training/wakeword.yaml --type standard
+#   livekit-wakeword eval  -c training/wakeword.yaml
+#
+# Output: output/wakeword.onnx -- copy it to models/wakeword.onnx on the
+# device (or set wakeword.model to the file path / stem).
+#
+# Acceptance gate (see openspec/changes/migrate-wakeword-to-livekit): the eval
+# must report FPPH <= 0.5 on German background audio; recall and the selected
+# threshold are recorded with the change.
+#
+# Schema: WakeWordConfig in livekit-wakeword 2.x.
+# =============================================================================
+
+wakeword: "Heh Franz"
+language: de
+model_name: wakeword
+output_dir: ./output
+
+# Training data: 2.x defaults are 500 positives, 500 confusables and 150
+# sentence negatives (about $1.60 on the Build plan). Increase with
+# `--clips N` or raise n_positive / n_confusable / n_sentence here.
+# data_dir is omitted so the speech dataset uses the package cache instead of a
+# legacy ./data directory.
+
+# Non-English phrases get no automatic confusables, so keep the close-sounding
+# German/English phrases the model must not fire on.
+hard_negatives:
+  - "franz"
+  - "heh frank"
+  - "heh franck"
+  - "heh franc"
+  - "he franz"
+  - "het franz"
+  - "hay franz"
+  - "hey franze"
+  - "ja franz"
+  - "hallo franz"
+  - "hey friends"
+  - "heh friends"
+  - "hey frank's"
+  - "heh frank's"
+  - "a franz"
+
+# 2.x fine-tuning step count (default 5000).
+steps: 5000
+
+# Acceptance gate: FPPH <= 0.5.
+target_fpph: 0.5

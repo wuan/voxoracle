@@ -260,5 +260,5 @@ def setup() -> None:
     typer.echo("  1. copy config.example.yaml to config.yaml and set docoracle.url")
     typer.echo("  2. provide a Mistral key (MISTRAL_API_KEY or LLM_API_KEY)")
     typer.echo(f"  3. install the trained wake-word model at {model_path}")
-    typer.echo("     (train it off-device with livekit-wakeword; see training/hey-franz.yaml)")
+    typer.echo("     (train it off-device with livekit-wakeword; see training/wakeword.yaml)")
     typer.echo("  4. run `voxoracle doctor` to verify")

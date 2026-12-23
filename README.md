@@ -82,9 +82,8 @@ which guarantees the two projects can evolve independently.
   on `onnxruntime`, which publishes no 32-bit `armv7` wheels; the Pi 3's
   Cortex-A53 supports 64-bit.
 - Keep the always-on local path (the wake word) lightweight; STT and TTS are
-  offloaded to the cloud. The detector scores a rolling ~2 s window every
-  `wakeword.stride_frames` frames — the stride trades detection latency for
-  CPU and is tuned on the Pi 3.
+  offloaded to the cloud. The streaming model advances in 80 ms steps, so it
+  stays within the Pi 3 CPU budget without a windowed re-scoring stride.
 - Verify audio and detection behavior on real hardware before relying on a
   backend.
 
@@ -117,30 +116,35 @@ uv sync
 uv run voxoracle setup
 ```
 
-### Wake-word model (`hey-franz.onnx`)
+### Wake-word model (`wakeword.onnx`)
 
 The trained model is **required** and is **not committed** to the repository —
 `voxoracle doctor` and session startup fail fast until it is installed:
 
 ```bash
-cp hey-franz.onnx models/   # or set wakeword.model to an explicit .onnx path
+cp wakeword.onnx models/   # or set wakeword.model to an explicit .onnx path
 ```
 
-Train it off-device on a fast machine (the `train`/`voxcpm` extras pull PyTorch
-and are not installed on the Pi):
+Train it off-device on a fast machine with livekit-wakeword 2.x (the `train`
+extra pulls PyTorch and is not installed on the Pi; `setup` needs LiveKit Cloud
+credentials for TTS):
 
 ```bash
-uv tool install "livekit-wakeword[train,eval,export,voxcpm]"
-livekit-wakeword setup --config training/hey-franz.yaml   # models + data
-livekit-wakeword run    training/hey-franz.yaml           # full pipeline
+uv tool install "livekit-wakeword[train]"
+livekit-wakeword setup -c training/wakeword.yaml --eval   # data + held-out set
+livekit-wakeword train -c training/wakeword.yaml --type standard
+livekit-wakeword eval  -c training/wakeword.yaml
 ```
 
-`training/hey-franz.yaml` holds the German training configuration ("hey franz",
-VoxCPM TTS, conv-attention classifier). Before deploying, the eval must meet
-the acceptance gate: **at most 0.5 false positives per hour** on German
-background audio; record recall and the eval's optimal threshold and set
-`wakeword.threshold` accordingly (the config default 0.68 matches upstream
-conv-attention models).
+`training/wakeword.yaml` holds the German 2.x training configuration ("Heh
+Franz", the German spelling of the phrase, with LiveKit Inference TTS and the
+streaming ONNX classifier). Before deploying, the eval must meet the acceptance
+gate: **at most 0.5 false positives per hour** on German background audio;
+record recall and the eval's optimal threshold and set `wakeword.threshold`
+accordingly (the config default 0.5 matches the model's exported threshold
+metadata). The exported model is `output/wakeword.onnx`; copy it to
+`models/wakeword.onnx` (the name only affects the score key, which the
+application resolves from the configured path).
 
 ## Usage
 
@@ -259,9 +263,8 @@ audio:
   frame_ms: 30                 # Audio frame size in milliseconds
 
 wakeword:
-  model: hey-franz            # <models_dir>/hey-franz.onnx (required, see above)
-  threshold: 0.68             # Detection threshold in [0, 1] (from model eval)
-  stride_frames: 4            # Score the window every N capture frames
+  model: wakeword             # <models_dir>/wakeword.onnx (required, see above)
+  threshold: 0.5              # Detection threshold in [0, 1] (from model eval)
 
 mistral:
   base_url: https://api.mistral.ai/v1   # Shared by STT and TTS
@@ -356,6 +359,6 @@ MIT. See [LICENSE](LICENSE).
   [wuan](https://github.com/wuan) — the RAG engine this project gives a voice
   to.
 - [livekit-wakeword](https://github.com/livekit/livekit-wakeword) — local
-  wake-word detection and the training pipeline behind `hey-franz.onnx`
+  wake-word detection and the training pipeline behind `wakeword.onnx`
   (built on the same Google speech embeddings as
   [openWakeWord](https://github.com/dscripka/openWakeWord)).

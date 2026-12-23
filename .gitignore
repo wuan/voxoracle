@@ -56,6 +56,8 @@ venv.bak/
 # Audio fixtures, models and captured data
 *.wav
 *.mp3
+/models/
+/model_training/
 /data/models/
 /data/audio/
 # ...but keep the small synthetic test fixtures under version control

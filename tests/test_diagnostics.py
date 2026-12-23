@@ -115,17 +115,17 @@ def test_check_wakeword_missing_model_fails(tmp_path, monkeypatch):
     result = diagnostics.check_wakeword(settings)
     # No placeholder fallback: the trained model is required, so doctor fails.
     assert result.severity is Severity.FAIL
-    assert any("hey-franz" in hint for hint in result.hints)
+    assert any("wakeword.onnx" in hint for hint in result.hints)
 
 
 def test_check_wakeword_finds_configured_model(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "models").mkdir()
-    (tmp_path / "models" / "hey-franz.onnx").write_bytes(b"stub")
+    (tmp_path / "models" / "wakeword.onnx").write_bytes(b"stub")
     settings = diagnostics.default_settings()
     result = diagnostics.check_wakeword(settings)
     assert result.severity is Severity.OK
-    assert "hey-franz.onnx" in result.detail
+    assert "wakeword.onnx" in result.detail
 
 
 def test_check_wakeword_explicit_path_hint_has_no_double_suffix(tmp_path, monkeypatch):

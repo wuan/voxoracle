@@ -5,26 +5,21 @@
 ### Requirement: Local wake-word detection with livekit-wakeword
 
 The system SHALL detect the activation word "Hey Franz" locally using
-livekit-wakeword, without sending audio to any cloud service for wake-word
-detection. Detection MUST emit a trigger event to the session loop. The detector
-SHALL accept the 16 kHz mono frames produced by the audio layer and score them
-against a rolling local audio window (approximately 2 seconds), invoking the
-model on a configured stride rather than after every frame.
+livekit-wakeword's streaming ONNX model, without sending audio to any cloud
+service for wake-word detection. Detection MUST emit a trigger event to the
+session loop. The detector SHALL accept the 16 kHz mono frames produced by the
+audio layer and forward them to the stateful model, which advances in 80 ms
+steps and returns the highest score among the steps a call completed.
 
 #### Scenario: Wake word is detected
 
-- **WHEN** the "Hey Franz" wake-word model scores above the configured threshold on the rolling audio window
+- **WHEN** the "Hey Franz" wake-word model scores at or above the configured threshold for an audio frame
 - **THEN** the detector emits a trigger event
 
 #### Scenario: Wake word runs locally
 
 - **WHEN** the always-on detector is running
 - **THEN** no audio leaves the device for wake-word detection
-
-#### Scenario: Stride controls scoring cadence
-
-- **WHEN** the detector is configured with a scoring stride of N audio frames
-- **THEN** the model is invoked once per N frames on the current window, and detections within that stride are reported at the next scoring step
 
 ### Requirement: Trained German wake-word model
 
@@ -62,20 +57,20 @@ message instead of falling back to any placeholder.
 
 ### Requirement: Runtime backend
 
-The wake-word runtime MUST use livekit-wakeword's ONNX inference on the target
-64-bit Raspberry Pi OS (aarch64), where ``onnxruntime`` is available. Because
-the runtime scores a stateless window, the scoring stride and quantization
-variant MUST be verified on the Raspberry Pi 3 so that the always-on path stays
-within the device's CPU budget with documented detection latency.
+The wake-word runtime MUST use livekit-wakeword's streaming ONNX inference on the
+target 64-bit Raspberry Pi OS (aarch64), where ``onnxruntime`` is available.
+Because the model streams in 80 ms steps, CPU cost and detection latency MUST be
+verified on the Raspberry Pi 3 so that the always-on path stays within the
+device's CPU budget with documented detection latency.
 
 #### Scenario: ONNX backend on the target
 
 - **WHEN** the wake-word detector runs on 64-bit Raspberry Pi OS
 - **THEN** detection uses the ``onnxruntime`` ONNX backend
 
-#### Scenario: Window scoring fits the device budget
+#### Scenario: Streaming inference fits the device budget
 
-- **WHEN** the detector runs on the Raspberry Pi 3 with the configured stride
+- **WHEN** the detector runs on the Raspberry Pi 3
 - **THEN** measured inference cost stays within the documented CPU budget and detection latency is documented
 
 #### Scenario: Detection verified on target hardware

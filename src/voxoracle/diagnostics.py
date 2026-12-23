@@ -167,7 +167,7 @@ def check_wakeword(settings: Settings) -> CheckResult:
             detail=f"model {configured!r} could not be resolved: {exc}",
             hints=[
                 f"provide the trained model at {expected}",
-                "train it off-device with livekit-wakeword (see training/hey-franz.yaml)",
+                "train it off-device with livekit-wakeword (see training/wakeword.yaml)",
             ],
         )
     return CheckResult(

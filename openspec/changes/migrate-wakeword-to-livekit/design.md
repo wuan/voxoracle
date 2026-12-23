@@ -7,7 +7,7 @@ The wake-word path lives in `src/voxoracle/wakeword/detector.py`: an
 model-held state) behind a `WakeWordScorer` protocol, and an
 `OpenWakeWordDetector` that buffers 30 ms capture frames into 80 ms blocks and
 thresholds `scores[model_name]`. `resolve_model_path` falls back to the bundled
-`hey_jarvis` placeholder when `hey-franz.onnx` is absent; `wakeword.engine`
+`hey_jarvis` placeholder when `wakeword.onnx` is absent; `wakeword.engine`
 exists in the config dataclass but is never read. The session builder wires
 scorer + detector in `src/voxoracle/session/build.py`; `doctor` checks the
 import in `src/voxoracle/cli.py`.
@@ -74,7 +74,7 @@ plain openWakeWord-trained classifiers, so no capability is lost.
 
 *Alternative considered*: keep `engine` as a selection switch with two scorer
 implementations — rejected as dead configurability; nothing would select
-openWakeWord once `hey-franz.onnx` exists.
+openWakeWord once `wakeword.onnx` exists.
 
 ### D4: Model required, placeholder machinery deleted
 
@@ -87,7 +87,7 @@ committed); `voxoracle setup` points the operator at the training recipe.
 
 ### D5: Training recipe ships as a checked-in config + doc
 
-A `training/hey-franz.yaml` (livekit-wakeword config: `model_name: hey-franz`,
+A `training/wakeword.yaml` (livekit-wakeword config: `model_name: wakeword`,
 `target_phrases: ["hey franz"]`, `tts_backend: voxcpm`,
 `model_type: conv_attention`, `model_size: small`, `n_samples: 50000`, 50–100
 German `voice_design_prompts`, `target_fp_per_hour: 0.5`) plus a README section
@@ -127,7 +127,7 @@ comments say so. The spike (D2) fixes `stride_frames`.
 
 ## Migration Plan
 
-1. Train + eval `hey-franz.onnx` off-device; record metrics.
+1. Train + eval `wakeword.onnx` off-device; record metrics.
 2. Spike on the Pi 3: measure window predict latency (FP32 and INT8), pick
    stride and quantization variant.
 3. Land the code change: dependency swap, scorer/detector rework, placeholder

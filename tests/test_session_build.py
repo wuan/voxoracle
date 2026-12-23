@@ -191,9 +191,9 @@ def _patch_build_hardware(monkeypatch, *, input_stream, output_stream) -> None:
     monkeypatch.setattr(detector_mod, "resolve_model_path", lambda *a, **k: _raise_model())
 
 
-def test_build_session_wires_windowed_detector_from_settings(tmp_path, monkeypatch) -> None:
+def test_build_session_wires_streaming_detector_from_settings(tmp_path, monkeypatch) -> None:
     # Happy-path build with faked devices and scorer: the wake-word detector is
-    # constructed from the configured threshold/stride and the build succeeds.
+    # constructed from the configured threshold and model name; build succeeds.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
     audio_in = _Closable()
@@ -215,16 +215,16 @@ def test_build_session_wires_windowed_detector_from_settings(tmp_path, monkeypat
     monkeypatch.setattr(backend_mod, "SoundDeviceBackend", _FakeBackend)
 
     class _FakeScorer:
-        model_name = "hey-franz"
+        model_name = "wakeword"
 
-        def predict(self, window: object) -> dict[str, float]:
-            return {"hey-franz": 0.0}
+        def predict(self, frame: object) -> dict[str, float]:
+            return {"wakeword": 0.0}
 
         def reset(self) -> None:
             return None
 
     constructor_kwargs: dict[str, object] = {}
-    real_detector = detector_mod.WindowedWakeWordDetector
+    real_detector = detector_mod.StreamingWakeWordDetector
 
     def spy_detector(*args: object, **kwargs: object) -> object:
         constructor_kwargs.update(kwargs)
@@ -232,14 +232,13 @@ def test_build_session_wires_windowed_detector_from_settings(tmp_path, monkeypat
 
     monkeypatch.setattr(detector_mod, "resolve_model_path", lambda *a, **k: tmp_path / "m.onnx")
     monkeypatch.setattr(detector_mod, "LiveKitWakeWordScorer", lambda path: _FakeScorer())
-    monkeypatch.setattr(detector_mod, "WindowedWakeWordDetector", spy_detector)
+    monkeypatch.setattr(detector_mod, "StreamingWakeWordDetector", spy_detector)
 
     settings = Settings()
     components = build_session(settings)
 
     assert constructor_kwargs["threshold"] == settings.wakeword.threshold
-    assert constructor_kwargs["stride_frames"] == settings.wakeword.stride_frames
-    assert constructor_kwargs["model_name"] == "hey-franz"
+    assert constructor_kwargs["model_name"] == "wakeword"
     asyncio.run(components.aclose())
     assert audio_in.closed and audio_out.closed
 
@@ -247,7 +246,7 @@ def test_build_session_wires_windowed_detector_from_settings(tmp_path, monkeypat
 def _raise_model() -> object:
     from voxoracle.wakeword.errors import WakeWordModelNotFoundError
 
-    raise WakeWordModelNotFoundError("franz")
+    raise WakeWordModelNotFoundError("wakeword")
 
 
 def test_build_session_closes_both_streams_when_a_later_step_fails(tmp_path, monkeypatch) -> None:
@@ -259,7 +258,7 @@ def test_build_session_closes_both_streams_when_a_later_step_fails(tmp_path, mon
     audio_out = _Closable()
     _patch_build_hardware(monkeypatch, input_stream=audio_in, output_stream=audio_out)
 
-    with pytest.raises(Exception, match="franz"):
+    with pytest.raises(Exception, match="wakeword"):
         build_session(Settings())
 
     assert audio_in.closed and audio_out.closed

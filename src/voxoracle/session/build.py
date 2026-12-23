@@ -92,7 +92,7 @@ def build_session(settings: Settings) -> SessionComponents:
     from voxoracle.tts.player import SpeechPlayer
     from voxoracle.wakeword.detector import (
         LiveKitWakeWordScorer,
-        WindowedWakeWordDetector,
+        StreamingWakeWordDetector,
         resolve_model_path,
     )
 
@@ -106,11 +106,10 @@ def build_session(settings: Settings) -> SessionComponents:
         audio_output = backend.open_configured_output(settings.tts.sample_rate)
         model_path = resolve_model_path(settings.wakeword.model, resolve_models_dir(settings))
         scorer = LiveKitWakeWordScorer(model_path)
-        detector = WindowedWakeWordDetector(
+        detector = StreamingWakeWordDetector(
             scorer,
             model_name=scorer.model_name,
             threshold=settings.wakeword.threshold,
-            stride_frames=settings.wakeword.stride_frames,
         )
 
         mistral_client = MistralAudioClient(

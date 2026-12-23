@@ -15,7 +15,7 @@ authors = [
 
 dependencies = [
     "httpx>=0.27",
-    "livekit-wakeword>=0.3.0",
+    "livekit-wakeword>=2.2.0",
     "numpy>=2.5.3",
     "onnxruntime>=1.17",
     "pydantic>=2.7",
