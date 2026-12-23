@@ -84,11 +84,11 @@ which guarantees the two projects can evolve independently.
 - Keep the always-on local path (the wake word) lightweight; STT and TTS are
   offloaded to the cloud. The streaming model advances in 80 ms steps, so it
   stays within the Pi 3 CPU budget without a windowed re-scoring stride.
+- `sounddevice` needs the PortAudio shared library. On Raspberry Pi OS it is
+  usually present; if `voxoracle doctor` reports it missing, install it
+  permanently with `sudo apt install libportaudio2`.
 - Verify audio and detection behavior on real hardware before relying on a
   backend.
-
-The wake word, STT and TTS backends sit behind protocols, so providers are
-swappable at runtime.
 
 ## Prerequisites
 
@@ -100,40 +100,75 @@ swappable at runtime.
   docoracle serve --host 0.0.0.0 --port 8000
   ```
 
-- [uv](https://docs.astral.sh/uv/) for installing the project; it provides the
+- [uv](https://docs.astral.sh/uv/) to install VoxOracle; it provides the
   Python 3.13+ interpreter regardless of the version shipped by the OS.
 
-## Installation
+## Quick start (from PyPI)
+
+This is the normal way to install VoxOracle on the device. The PyPI package
+contains the application only; **each operator prepares their own wake-word
+model** (see step 3).
+
+### 1. Install VoxOracle
 
 ```bash
-# Install uv (if not already present)
+# Install uv if it is not already available
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Install the project and its development dependencies
-uv sync
-
-# Prepare the appliance (wake-word models, device checks)
-uv run voxoracle setup
+# Install the voxoracle CLI and its dependencies
+uv tool install voxoracle
 ```
 
-### Wake-word model (`wakeword.onnx`)
+`uv` installs the `voxoracle` command into `~/.local/bin`; make sure that
+directory is on your `PATH`. Upgrade later with `uv tool upgrade voxoracle`.
 
-The trained model is **required** and is **not committed** to the repository —
-`voxoracle doctor` and session startup fail fast until it is installed:
+### 2. Create a working directory and configuration
+
+VoxOracle reads `config.yaml`, `.env` and `models/` relative to the **current
+working directory**. Create a dedicated directory for the appliance:
 
 ```bash
-cp wakeword.onnx models/   # or set wakeword.model to an explicit .onnx path
+mkdir -p ~/voxoracle
+cd ~/voxoracle
+
+# Download the example configuration and environment file
+curl -fsSL https://raw.githubusercontent.com/wuan/voxoracle/main/config.example.yaml -o config.yaml
+curl -fsSL https://raw.githubusercontent.com/wuan/voxoracle/main/deploy/.env.example -o .env
+chmod 600 .env
 ```
 
-Train it off-device on a fast machine with livekit-wakeword 2.x (the `train`
-extra pulls PyTorch and is not installed on the Pi; `setup` needs LiveKit Cloud
-credentials for TTS):
+Edit `config.yaml` and set `docoracle.url` to your DocOracle server. Edit `.env`
+and set one of `MISTRAL_API_KEY` or `LLM_API_KEY` to your Mistral API key (see
+[Configuration](#configuration) for every option).
+
+### 3. Provide a wake-word model
+
+The trained wake-word model (`wakeword.onnx`) is **not part of the PyPI release
+or the repository**; each operator prepares their own. It is **required** —
+`voxoracle doctor` and session startup fail fast until it is installed.
+
+If you already have a model, place it in the working directory:
 
 ```bash
+mkdir -p models
+cp /path/to/your/wakeword.onnx models/wakeword.onnx
+# or set wakeword.model to an explicit .onnx path in config.yaml
+```
+
+To train your own, do it off-device on a fast machine with livekit-wakeword 2.x
+(the `train` extra pulls PyTorch and is not installed on the Pi; training needs
+LiveKit Cloud credentials for TTS). Fetch the training recipe from the
+repository:
+
+```bash
+cd ~/voxoracle
+curl -fsSL https://raw.githubusercontent.com/wuan/voxoracle/main/training/wakeword.yaml -o wakeword.yaml
+
 uv tool install "livekit-wakeword[train]"
-livekit-wakeword setup -c training/wakeword.yaml --eval   # data + held-out set
-livekit-wakeword train -c training/wakeword.yaml --type standard
-livekit-wakeword eval  -c training/wakeword.yaml
+livekit-wakeword setup -c wakeword.yaml --eval   # data + held-out set
+livekit-wakeword train -c wakeword.yaml --type standard
+livekit-wakeword eval  -c wakeword.yaml
+cp output/wakeword.onnx ~/voxoracle/models/wakeword.onnx
 ```
 
 `training/wakeword.yaml` holds the German 2.x training configuration ("Heh
@@ -146,6 +181,19 @@ metadata). The exported model is `output/wakeword.onnx`; copy it to
 `models/wakeword.onnx` (the name only affects the score key, which the
 application resolves from the configured path).
 
+### 4. Prepare, verify and run
+
+Run these commands from `~/voxoracle` (the working directory with `config.yaml`,
+`.env` and `models/`):
+
+```bash
+voxoracle setup    # create runtime directories and report model status
+voxoracle doctor   # check settings, audio devices, model, DocOracle and Mistral key
+voxoracle run      # start the always-on voice session (Ctrl-C to stop)
+```
+
+`voxoracle doctor` exits non-zero if any hard check fails.
+
 ## Usage
 
 The CLI is the operator surface of the headless device:
@@ -154,101 +202,59 @@ The CLI is the operator surface of the headless device:
 voxoracle run      # run the always-on voice session loop
 voxoracle ask "…"  # ask DocOracle a question in text mode (no audio)
 voxoracle doctor   # check devices, models, configuration and connectivity
-voxoracle setup    # download wake-word models and prepare the device
+voxoracle setup    # prepare runtime directories and report model status
 ```
 
-> `ask`, `doctor` and `setup` are implemented. `run` is still a placeholder
-> that exits non-zero until the WP6 voice loop lands; see
-> `openspec/changes/add-voxoracle-core/tasks.md` for the roadmap.
+## Run as a systemd service
 
-## Deployment on the Pi (ariana)
-
-The reference appliance is a Raspberry Pi 3 (`ariana`) running 64-bit
-(aarch64) Raspberry Pi OS, Debian trixie, with `uv` in `~/.local/bin` and the
-native Python 3.13. Everything is scoped to the invoking user (`voxoracle`); no
-path is hardcoded to root.
-
-### Hardware
-
-- **Microphone**: a USB card enumerating as `CD04` (`arecord -l` →
-  `card 1: CD04 [CD04], device 0: USB Audio`). It is a 32 kHz capture device;
-  VoxOracle resamples to its 16 kHz internal rate.
-- **Speaker**: the Pi's onboard 3.5 mm output, `bcm2835 Headphones`
-  (`aplay -l` → `card 0: bcm2835 Headphones`).
-- **Placement**: put the appliance where the microphone can hear normal speech
-  from the room and the speaker is audible — a shelf or side table, away from
-  fans and air vents that add noise. The USB microphone and the WiFi adapter
-  share the Pi 3's single USB bus; keep the microphone on a short cable.
-- **PortAudio**: `sounddevice` needs the PortAudio shared library. On Raspberry
-  Pi OS it is usually present; if `voxoracle doctor` reports it missing, install
-  it permanently: `sudo apt install libportaudio2`.
-
-### Install
+On the Raspberry Pi, run VoxOracle as a per-user systemd service so it starts on
+boot. From the working directory `~/voxoracle`:
 
 ```bash
-# From a checkout (installs this working copy):
-VOXORACLE_SOURCE=$(pwd) ./deploy/install.sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/voxoracle.service <<'EOF'
+[Unit]
+Description=VoxOracle voice appliance (wake word -> STT -> DocOracle /ask -> TTS)
+After=network-online.target
+Wants=network-online.target
 
-# Or, on the Pi, straight from GitHub (clones/pulls into ~/voxoracle):
-./deploy/install.sh
+[Service]
+Type=simple
+WorkingDirectory=%h/voxoracle
+EnvironmentFile=-%h/voxoracle/.env
+ExecStart=%h/.local/bin/voxoracle run
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now voxoracle
+sudo loginctl enable-linger "$USER"   # start on boot without a login
 ```
 
-The installer finds `uv` (installing it if missing), runs `uv sync --frozen`,
-writes `config.yaml` and `.env` from the examples **without overwriting**
-existing files, and installs + enables the `voxoracle` systemd service.
-
-> `voxoracle run` is a placeholder until WP6 lands. The unit installs and
-> enables correctly, but the service exits non-zero with a clear message and
-> retries with backoff (`Restart=on-failure`) until the voice loop exists. This
-> is expected and noted in the unit.
-
-### Configuration
-
-Keys live in `~/voxoracle/.env` (or the environment); never commit them:
+Useful commands:
 
 ```bash
-# .env
-MISTRAL_API_KEY=...            # or LLM_API_KEY (the key DocOracle already uses)
-VXORACLE_DOCORACLE__URL=http://192.168.0.10:8000   # your DocOracle on the LAN
-```
-
-- `VXORACLE_DOCORACLE__URL` overrides `docoracle.url` from `config.yaml` (the
-  environment wins). Set it to the DocOracle server reachable from the Pi.
-- The Mistral key is resolved in this order: `mistral.api_key` (config/`.env`/
-  `VXORACLE_MISTRAL__API_KEY`), then `MISTRAL_API_KEY`, then `LLM_API_KEY`.
-  `voxoracle doctor` reports *found/missing* and the source — never the key.
-
-### Service commands
-
-```bash
-# System service (when install.sh can use sudo):
-sudo systemctl status voxoracle
-sudo journalctl -u voxoracle -f
-
-# User service (no sudo):
 systemctl --user status voxoracle
 journalctl --user -u voxoracle -f
-# A user service only runs while you have a session; enable lingering so it
-# starts on boot without a login (install.sh attempts this automatically):
-sudo loginctl enable-linger "$USER"
 ```
 
-### Verify with doctor
-
-`voxoracle doctor` resolves settings, enumerates the audio devices, resolves the
-wake-word model, probes DocOracle `/health` and `/info`, and checks the Mistral
-key — exiting non-zero on any hard failure:
-
-```bash
-~/voxoracle/.venv/bin/voxoracle doctor
-```
+If `uv` installed the `voxoracle` command somewhere other than
+`~/.local/bin/voxoracle`, adjust `ExecStart` to the path printed by
+`command -v voxoracle`.
 
 ## Configuration
 
-VoxOracle reads its settings from `config.yaml`. Start from the example:
+VoxOracle reads its settings from `config.yaml`. Start from the
+[example](https://github.com/wuan/voxoracle/blob/main/config.example.yaml):
 
 ```bash
-cp config.example.yaml config.yaml
+curl -fsSL https://raw.githubusercontent.com/wuan/voxoracle/main/config.example.yaml -o config.yaml
 ```
 
 ```yaml
@@ -298,51 +304,24 @@ logging:
 `VXORACLE_` prefix with `__` between sections and keys, e.g.
 `VXORACLE_DOCORACLE__URL`, and the environment wins over `config.yaml`.
 
+```bash
+# .env
+MISTRAL_API_KEY=...            # or LLM_API_KEY (the key DocOracle already uses)
+VXORACLE_DOCORACLE__URL=http://192.168.0.10:8000   # your DocOracle on the LAN
+```
+
 Cloud speech uses **Mistral (Voxtral)**: set the key as
 `VXORACLE_MISTRAL__API_KEY`, or reuse the `MISTRAL_API_KEY` / `LLM_API_KEY` that
 DocOracle already authenticates with, so one Mistral key covers STT, TTS and
-DocOracle.
-
-## Architecture
-
-```
-src/voxoracle/
-├── audio/        # device enumeration, capture, playback, resampling, VAD
-├── wakeword/     # wake-word detector (livekit-wakeword, "Hey Franz") + models
-├── stt/          # cloud speech-to-text backends + protocol
-├── tts/          # cloud text-to-speech backends + protocol
-├── docoracle/    # typed HTTP client for /ask, /health, /info
-├── session/      # conversation state machine, history, barge-in
-├── config/       # settings schema + loading
-├── cli.py        # `voxoracle run | ask | doctor | setup`
-└── __main__.py
-```
-
-The `session` module is the orchestrator state machine; all I/O is injected so
-it is testable with fakes and no real hardware.
+DocOracle. The Mistral key is resolved in this order: `mistral.api_key`
+(config/`.env`/`VXORACLE_MISTRAL__API_KEY`), then `MISTRAL_API_KEY`, then
+`LLM_API_KEY`. `voxoracle doctor` reports *found/missing* and the source —
+never the key.
 
 ## Development
 
-```bash
-uv sync
-uv run pytest
-uv run ruff check .
-uv run basedpyright
-pre-commit install   # run ruff, basedpyright, pytest and openspec on commit
-```
-
-Tests must run **without audio hardware**; use synthetic fixtures and injected
-fakes rather than real devices or user data.
-
-Behaviour is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec)
-under `openspec/`. The change `add-voxoracle-core` defines the capability specs
-(`voice-session`, `wake-word`, `cloud-stt`, `cloud-tts`, `docoracle-client`,
-`device-audio`, `service-ops`).
-
-```bash
-npm install -g @fission-ai/openspec
-openspec validate --all
-```
+To run from a source checkout, run tests/linters, or deploy from a checkout with
+`deploy/install.sh`, see [CONTRIBUTING.md](https://github.com/wuan/voxoracle/blob/main/CONTRIBUTING.md).
 
 ## Project status
 
@@ -351,7 +330,7 @@ not stable yet.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/wuan/voxoracle/blob/main/LICENSE).
 
 ## Acknowledgements
 
