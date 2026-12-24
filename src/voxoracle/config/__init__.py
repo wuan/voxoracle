@@ -67,11 +67,11 @@ class STTSettings(BaseModel):
 
 class TTSSettings(BaseModel):
     provider: str = "mistral"
-    model: str = "voxtral-mini-tts-2603"
+    model: str = "voxtral-mini-tts-3-0"
     language: str = "de"
-    # Voice id sent to the provider. None selects the default voice from the
-    # configured language (German), so a config with ``voice: null`` stays valid;
-    # WP7 confirms the exact preset on-device.
+    # Voice id sent to the provider. None selects the preset voice for the
+    # configured language (German default ``voice_481``), so a config with
+    # ``voice: null`` stays valid.
     voice: str | None = None
     # Sample rate of the provider's PCM output in Hz. Mistral does not publish it,
     # so it is configurable and confirmed on-device in WP7; the output layer

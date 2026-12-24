@@ -285,9 +285,9 @@ stt:
 
 tts:
   provider: mistral            # Cloud text-to-speech provider
-  model: voxtral-mini-tts-2603 # Voxtral speech synthesis
-  language: de                 # Also selects the default voice when voice is null
-  voice: null                  # null -> German default from language
+  model: voxtral-mini-tts-3-0  # Voxtral TTS 3
+  language: de                 # Selects the default preset voice when voice is null
+  voice: null                  # null -> German preset voice_481
   sample_rate: 24000           # Provider PCM rate in Hz (confirmed in WP7)
 
 session:

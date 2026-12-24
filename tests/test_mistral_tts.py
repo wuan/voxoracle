@@ -340,7 +340,7 @@ def test_request_shape_uses_german_defaults() -> None:
 
     synthesize(handler)
     assert seen["model"] == DEFAULT_MODEL
-    assert seen["voice_id"] == "de"
+    assert seen["voice_id"] == "voice_481"
     assert seen["input"] == "Wie funktioniert das?"
 
 
@@ -351,9 +351,9 @@ def test_language_selects_default_voice() -> None:
         seen.update(json.loads(request.content))
         return httpx.Response(200, content=delta_sse())
 
-    # With no explicit voice, the configured language provides the voice id.
+    # With no explicit voice, the configured language maps to a valid preset ID.
     synthesize(handler, language="en")
-    assert seen["voice_id"] == "en"
+    assert seen["voice_id"] == "gb_jane_neutral"
 
 
 def test_explicit_voice_overrides_language() -> None:
@@ -1225,10 +1225,10 @@ def test_tts_defaults_are_mistral_german(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     settings = load_settings()
     assert settings.tts.provider == "mistral"
-    assert settings.tts.model == "voxtral-mini-tts-2603"
+    assert settings.tts.model == "voxtral-mini-tts-3-0"
     assert settings.tts.language == "de"
-    # voice is unset by default; the synthesizer derives the German voice from
-    # the language, so a config with voice: null remains valid.
+    # voice is unset by default; the synthesizer maps the language to the German
+    # preset voice, so a config with voice: null remains valid.
     assert settings.tts.voice is None
     assert settings.tts.sample_rate == 24000
 

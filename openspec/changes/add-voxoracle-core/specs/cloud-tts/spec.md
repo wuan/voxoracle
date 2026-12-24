@@ -20,9 +20,9 @@ consume the audio directly.
 The TTS implementation MUST select its cloud provider, model, voice, and
 language from configuration and MUST default to a German voice. The default
 provider is Mistral, using the speech-synthesis endpoint
-(``POST {base_url}/audio/speech``, model ``voxtral-mini-tts-2603``). Mistral
-selects the voice by ``voice_id`` and has no separate language field, so the
-configured language provides the default voice when no explicit voice is set.
+(``POST {base_url}/audio/speech``, model ``voxtral-mini-tts-3-0``). Mistral
+selects the voice by ``voice_id``, so the configured language maps to a preset
+voice ID (``voice_481`` for German) when no explicit voice is set.
 
 #### Scenario: Provider, model and voice selected from configuration
 - **WHEN** the configuration names a TTS provider, model and voice
@@ -30,11 +30,11 @@ configured language provides the default voice when no explicit voice is set.
 
 #### Scenario: Default voice is German
 - **WHEN** synthesis runs without an explicit voice
-- **THEN** the configured language selects the German voice
+- **THEN** the configured language selects the German preset voice ``voice_481``
 
-#### Scenario: Language selects the default voice
+#### Scenario: Language selects the default preset voice
 - **WHEN** the configured language is set and no explicit voice is given
-- **THEN** the request uses the language as the voice id
+- **THEN** the request uses a valid Mistral preset voice ID for that language
 
 #### Scenario: Per-call voice override
 - **WHEN** the caller passes a voice for a single utterance

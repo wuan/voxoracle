@@ -65,12 +65,12 @@ tts:
   # Cloud text-to-speech provider (Mistral Voxtral speech synthesis).
   provider: mistral
   # Speech-synthesis model.
-  model: voxtral-mini-tts-2603
-  # BCP-47 language tag; German first. Also selects the default voice when voice
-  # is null (Mistral has no language field and picks the voice by voice_id).
+  model: voxtral-mini-tts-3-0
+  # BCP-47 language tag; German first. Selects the default preset voice when
+  # voice is null (Mistral picks the voice by voice_id, not language code).
   language: de
-  # Provider voice id; null uses the German default from the language above.
-  # Confirmed on-device during WP7 (set an explicit voice id if it differs).
+  # Provider voice id; null uses the preset for the language above (German:
+  # voice_481). See Mistral's voice library for other preset or saved IDs.
   voice: null
   # Sample rate (Hz) of the provider's PCM audio. Mistral does not publish it;
   # correct it here if the device plays at the wrong speed (confirmed in WP7).

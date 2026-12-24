@@ -1,10 +1,10 @@
 """Mistral speech-synthesis backend (Voxtral TTS).
 
 Uses Mistral's speech endpoint ``POST {base_url}/audio/speech`` with model
-``voxtral-mini-tts-2603``. The request carries the text (``input``), a ``voice_id``,
+``voxtral-mini-tts-3-0``. The request carries the text (``input``), a ``voice_id``,
 a ``response_format`` and a ``stream`` flag. Mistral selects the voice by
-``voice_id`` and has no separate language field, so the configured language
-provides the default voice when no explicit voice is set (German by default).
+``voice_id``; when no explicit voice is configured, the configured language maps
+to a preset voice ID (German ``voice_481`` by default).
 
 Two response shapes are supported:
 
@@ -39,9 +39,17 @@ from voxoracle.mistral.errors import MistralResponseError
 from voxoracle.tts.protocol import SpeechChunk
 
 SPEECH_PATH = "/audio/speech"
-DEFAULT_MODEL = "voxtral-mini-tts-2603"
+DEFAULT_MODEL = "voxtral-mini-tts-3-0"
 DEFAULT_LANGUAGE = "de"
 DEFAULT_SAMPLE_RATE = 24000
+
+#: Mistral preset voice IDs by language (Voxtral TTS 3 presets; German first).
+DEFAULT_VOICES = {
+    "de": "voice_481",
+    "en": "gb_jane_neutral",
+    "fr": "fr_marie_neutral",
+}
+DEFAULT_VOICE = DEFAULT_VOICES[DEFAULT_LANGUAGE]
 
 #: Mistral SSE event type for audio deltas. ``speech.audio.done`` terminates the
 #: stream and any other (future) event type is ignored.
@@ -126,10 +134,9 @@ class MistralSpeechSynthesizer:
         self._client = client
         self._model = model
         self._language = language
-        # Mistral selects the voice by ``voice_id``; the configured language picks
-        # the default voice when no explicit voice is given, so a German language
-        # setting yields a German voice.
-        self._voice = voice or language
+        # Mistral selects the voice by ``voice_id``, not by language code; map
+        # the configured language to a valid preset when no explicit voice is set.
+        self._voice = voice or DEFAULT_VOICES.get(language, DEFAULT_VOICE)
         self._response_format = response_format
         self._sample_rate = sample_rate
         self._stream = stream
