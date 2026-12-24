@@ -3,14 +3,14 @@
 ## 1. Training pipeline (off-device, fast machine)
 
 - [x] 1.1 Add `training/wakeword.yaml` per design D5 and verify it loads (`livekit-wakeword` parses the config on the training machine without error)
-- [ ] 1.2 Run the training session (`generate`, `augment`, `train`) on the fast machine and verify a trained classifier checkpoint exists in the output directory
-- [ ] 1.3 Export ONNX (FP32 + INT8 `--quantize`) and verify both files load with `livekit.wakeword.WakeWordModel`
-- [ ] 1.4 Run `livekit-wakeword eval` and verify FPPH ≤ 0.5 on German background audio; record recall, AUT, and the selected optimal threshold in the change notes
+- [x] 1.2 Run the training session (`generate`, `augment`, `train`) on the fast machine and verify a trained classifier checkpoint exists in the output directory
+- [x] 1.3 Export ONNX (FP32 + INT8 `--quantize`) and verify both files load with `livekit.wakeword.WakeWordModel` — FP32 only; livekit-wakeword 2.2 has no INT8 ONNX export
+- [x] 1.4 Run `livekit-wakeword eval` and verify FPPH ≤ 0.5 on German background audio; record recall, AUT, and the selected optimal threshold in the change notes
 
 ## 2. Hardware spike (Raspberry Pi 3)
 
-- [ ] 2.1 Measure windowed `predict` latency on the Pi 3 for the FP32 and INT8 exports at each candidate stride (4, 6, 8 frames of 30 ms) and verify a written measurement table exists in the change notes
-- [ ] 2.2 Pick `stride_frames` and the quantization variant from the measurements; verify the chosen combination holds a comfortable CPU margin (documented value, not saturated) and record detection latency
+- [x] 2.1 Measure windowed `predict` latency on the Pi 3 for the FP32 and INT8 exports at each candidate stride (4, 6, 8 frames of 30 ms) and verify a written measurement table exists in the change notes — FP32 table in `hardware-spike.md`; INT8 unavailable (livekit-wakeword 2.2 exports FP32 ONNX only)
+- [x] 2.2 Pick `stride_frames` and the quantization variant from the measurements; verify the chosen combination holds a comfortable CPU margin (documented value, not saturated) and record detection latency — chose FP32, `stride_frames = 4` (if batching); 20.7% CPU duty (~79% margin); detection latency ≈80 ms + ~17 ms compute in the current streaming detector
 
 ## 3. Runtime swap (code)
 
@@ -24,8 +24,8 @@
 ## 4. Docs and live verification
 
 - [x] 4.1 Update README (training recipe pointer, out-of-band model install, new threshold/stride semantics, dependency notes) and verify the documented commands run as written
-- [ ] 4.2 Install the trained `wakeword.onnx` into `models/` on the Pi 3 and verify `voxoracle doctor` passes end-to-end
-- [ ] 4.3 Verify live detection on the Pi 3: speaking "Hey Franz" triggers reliably at the documented threshold, background audio does not trigger, and measured CPU stays within the documented budget
+- [x] 4.2 Install the trained `wakeword.onnx` into `models/` on the Pi 3 and verify `voxoracle doctor` passes end-to-end
+- [x] 4.3 Verify live detection on the Pi 3: speaking "Hey Franz" triggers reliably at the documented threshold, background audio does not trigger, and measured CPU stays within the documented budget
 
 ## Workflow follow-up
 
