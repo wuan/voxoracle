@@ -248,6 +248,94 @@ If `uv` installed the `voxoracle` command somewhere other than
 `~/.local/bin/voxoracle`, adjust `ExecStart` to the path printed by
 `command -v voxoracle`.
 
+## Bluetooth speaker (optional)
+
+VoxOracle can play answers through an A2DP Bluetooth speaker while keeping the
+USB microphone for capture. On 64-bit Raspberry Pi OS:
+
+1. Unblock Bluetooth and pair/trust the speaker with BlueZ (`XX:XX:XX:XX:XX:XX`
+   is the speaker's MAC address):
+
+   ```bash
+   sudo rfkill unblock bluetooth
+   bluetoothctl
+   [bluetooth]# power on
+   [bluetooth]# scan on
+   [bluetooth]# pair XX:XX:XX:XX:XX:XX
+   [bluetooth]# trust XX:XX:XX:XX:XX:XX
+   [bluetooth]# connect XX:XX:XX:XX:XX:XX
+   [bluetooth]# quit
+   ```
+
+2. Install PipeWire and disable BlueALSA if it was installed previously, so
+   both do not compete for the A2DP endpoint:
+
+   ```bash
+   sudo apt install pipewire pipewire-pulse wireplumber pipewire-alsa libspa-0.2-bluetooth
+   sudo systemctl disable --now bluealsa bluealsa-aplay
+   sudo loginctl enable-linger "$USER"
+   ```
+
+   On a headless Pi, disable WirePlumber's seat monitoring so its Bluetooth
+   monitor starts without an active desktop login. Without this override,
+   WirePlumber does not register the A2DP endpoints and `bluetoothctl connect`
+   fails with `br-connection-profile-unavailable`:
+
+   ```bash
+   mkdir -p ~/.config/wireplumber/wireplumber.conf.d
+   cat > ~/.config/wireplumber/wireplumber.conf.d/51-headless-bluetooth.conf <<'EOF'
+   wireplumber.profiles = {
+     main = {
+       monitor.bluez.seat-monitoring = disabled
+     }
+   }
+   EOF
+   ```
+
+   Enable the user services:
+
+   ```bash
+   systemctl --user enable --now pipewire pipewire-pulse wireplumber
+   ```
+
+   Check the sinks and make the Bluetooth speaker the default output:
+
+   ```bash
+   wpctl status
+   wpctl set-default <sink-id>   # ID of the Bluetooth speaker sink
+   ```
+
+   If the speaker was already connected before enabling WirePlumber, reconnect
+   it so the audio endpoint is picked up:
+
+   ```bash
+   bluetoothctl disconnect XX:XX:XX:XX:XX:XX
+   bluetoothctl --timeout 20 connect XX:XX:XX:XX:XX:XX
+   wpctl status
+   ```
+
+3. Point VoxOracle at the Bluetooth output while keeping the USB microphone:
+
+   ```bash
+   cd ~/voxoracle
+   voxoracle doctor
+   ```
+
+   With PipeWire active, `doctor` lists a `pipewire` output device and routes
+   the ALSA `default` device through PipeWire to the current default sink (the
+   Bluetooth speaker). Set `audio.output_device` in `config.yaml` to `default`
+   (or `pipewire`), and keep `audio.input_device` on the USB microphone:
+
+   ```yaml
+   audio:
+     input_device: USB PnP Sound Device
+     output_device: default   # PipeWire default sink, set with wpctl
+   ```
+
+After powering the speaker on or reconnecting it, ensure it is connected with
+`bluetoothctl --timeout 20 connect XX:XX:XX:XX:XX:XX`, then verify with
+`voxoracle doctor`.
+
 ## Configuration
 
 VoxOracle reads its settings from `config.yaml`. Start from the

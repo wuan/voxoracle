@@ -18,6 +18,8 @@ docoracle:
 
 audio:
   # ALSA/PipeWire device names, or "default" for the system default device.
+  # Run `voxoracle doctor` for the available names; a Bluetooth speaker routed
+  # through PipeWire is selected by its PipeWire/ALSA output device name.
   input_device: default
   output_device: default
   # Capture sample rate in Hz (16 kHz mono is required for speech).
