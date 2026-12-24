@@ -18,6 +18,7 @@ from voxoracle.wakeword import (
     WakeWordModelNotFoundError,
     resolve_model_path,
 )
+from voxoracle.wakeword.detector import _session_options
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FRAME_SAMPLES = 480  # 30 ms at 16 kHz, as produced by WP2 capture
@@ -125,6 +126,14 @@ class TestStreamingWakeWordDetector:
         with caplog.at_level(logging.DEBUG, logger="voxoracle.wakeword.detector"):
             assert detector.process(negative_frame()) is False
         assert "wake word score" not in caplog.text
+
+
+def test_scorer_uses_single_threaded_onnx_session() -> None:
+    options = _session_options()
+    assert options.intra_op_num_threads == 1
+    assert options.inter_op_num_threads == 1
+    assert options.get_session_config_entry("session.intra_op.allow_spinning") == "0"
+    assert options.get_session_config_entry("session.inter_op.allow_spinning") == "0"
 
 
 class TestResolveModelPath:

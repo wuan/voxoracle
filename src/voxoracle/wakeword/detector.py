@@ -69,16 +69,39 @@ def resolve_model_path(model: str | Path, models_dir: Path) -> Path:
     raise WakeWordModelNotFoundError(str(named))
 
 
+def _session_options() -> Any:
+    """Single-threaded ONNX Runtime options for the always-on wake-word path.
+
+    ORT's default thread pool spins between the 80 ms steps and burns ~3 cores
+    on the Pi 3; one thread with spinning off keeps the path around 20%.
+    """
+    import onnxruntime as ort  # pyright: ignore[reportMissingTypeStubs]
+
+    options: Any = ort.SessionOptions()  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry(  # pyright: ignore[reportUnknownMemberType]
+        "session.intra_op.allow_spinning", "0"
+    )
+    options.add_session_config_entry(  # pyright: ignore[reportUnknownMemberType]
+        "session.inter_op.allow_spinning", "0"
+    )
+    return options  # pyright: ignore[reportUnknownVariableType]
+
+
 class LiveKitWakeWordScorer(WakeWordScorer):
     """livekit-wakeword ONNX inference behind the scorer protocol."""
 
     def __init__(self, model_path: Path) -> None:
         try:
             from livekit.wakeword import WakeWordModel  # pyright: ignore[reportMissingTypeStubs]
+            session_options = _session_options()
         except OSError as exc:
             raise WakeWordError(f"livekit-wakeword is not available: {exc}") from exc
         try:
-            self._model: Any = WakeWordModel(models=[str(model_path)])  # pyright: ignore[reportAny]
+            self._model: Any = WakeWordModel(  # pyright: ignore[reportAny]
+                models=[str(model_path)], sess_options=session_options
+            )
         except ValueError as exc:
             raise WakeWordError(f"cannot load wake-word model {model_path}: {exc}") from exc
         # livekit-wakeword keys its scores by the model file stem.
