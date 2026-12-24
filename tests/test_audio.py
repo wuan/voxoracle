@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 import pytest
 
@@ -16,6 +18,7 @@ from voxoracle.audio import (
 )
 from voxoracle.audio.sounddevice_backend import (
     SoundDeviceInput,
+    SoundDeviceOutput,
     _input_device_rate,
     resolve_device,
 )
@@ -290,3 +293,164 @@ class TestSoundDeviceInput:
         assert frame.size == 480  # exactly frame_samples at the target rate
         assert capture.sample_rate == 16000
         assert capture.frame_samples == 480
+
+
+class FakeOutputStream:
+    """Blocking-output fake that detects concurrent PortAudio calls."""
+
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+        self.active = False
+        self.writes: list[np.ndarray] = []
+        self.started = 0
+        self.stopped = 0
+        self.aborted = 0
+        self.closed = False
+        self._calls_lock = threading.Lock()
+        self._active_calls = 0
+        self.max_active_calls = 0
+        self.block_first_write = False
+        self.write_started = threading.Event()
+        self.release = threading.Event()
+
+    def _enter(self) -> None:
+        with self._calls_lock:
+            self._active_calls += 1
+            self.max_active_calls = max(self.max_active_calls, self._active_calls)
+
+    def _exit(self) -> None:
+        with self._calls_lock:
+            self._active_calls -= 1
+
+    def start(self) -> None:
+        self._enter()
+        try:
+            self.started += 1
+            self.active = True
+        finally:
+            self._exit()
+
+    def write(self, data: np.ndarray) -> None:
+        self._enter()
+        try:
+            if self.block_first_write and not self.write_started.is_set():
+                self.write_started.set()
+                assert self.release.wait(timeout=5.0)
+            self.writes.append(np.array(data, copy=True))
+        finally:
+            self._exit()
+
+    def stop(self) -> None:
+        self._enter()
+        try:
+            self.stopped += 1
+            self.active = False
+        finally:
+            self._exit()
+
+    def abort(self) -> None:
+        self._enter()
+        try:
+            self.aborted += 1
+            self.active = False
+        finally:
+            self._exit()
+
+    def close(self) -> None:
+        self._enter()
+        try:
+            self.closed = True
+            self.active = False
+        finally:
+            self._exit()
+
+
+class FakeOutputSoundDevice:
+    """Fake ``sounddevice`` module for exercising SoundDeviceOutput."""
+
+    def __init__(self, default_rate: int = 48000) -> None:
+        self._default_rate = default_rate
+        self.opened: list[FakeOutputStream] = []
+
+    def query_devices(self, device: object = None, kind: str | None = None) -> dict[str, object]:
+        return {"default_samplerate": float(self._default_rate)}
+
+    def OutputStream(self, **kwargs: object) -> FakeOutputStream:  # noqa: N802
+        stream = FakeOutputStream(**kwargs)
+        self.opened.append(stream)
+        return stream
+
+
+class TestSoundDeviceOutput:
+    def make_output(
+        self, monkeypatch, *, sample_rate: int = 24000, device_rate: int = 48000
+    ) -> tuple[SoundDeviceOutput, FakeOutputStream]:
+        sd = FakeOutputSoundDevice(device_rate)
+        monkeypatch.setattr("voxoracle.audio.sounddevice_backend._sounddevice", lambda: sd)
+        output = SoundDeviceOutput(device=None, sample_rate=sample_rate)
+        return output, sd.opened[0]
+
+    def test_resamples_and_writes_in_short_chunks(self, monkeypatch) -> None:
+        output, stream = self.make_output(monkeypatch)
+        try:
+            samples = np.zeros(round(24000 * 0.12), dtype=np.int16)
+            output.write(samples)
+        finally:
+            output.close()
+
+        # 0.12 s at 48 kHz = 5760 frames, in 20 ms (960-frame) chunks.
+        assert len(stream.writes) == 6
+        assert all(chunk.shape == (960, 1) for chunk in stream.writes)
+        assert stream.max_active_calls == 1
+
+    def test_abort_waits_for_in_flight_chunk_and_drops_remainder(self, monkeypatch) -> None:
+        output, stream = self.make_output(monkeypatch, sample_rate=48000, device_rate=48000)
+        stream.block_first_write = True
+        writer_done = threading.Event()
+        abort_done = threading.Event()
+
+        def writer() -> None:
+            output.write(np.zeros(round(48000 * 0.1), dtype=np.int16))
+            writer_done.set()
+
+        def aborter() -> None:
+            output.abort()
+            abort_done.set()
+
+        writer_thread = threading.Thread(target=writer)
+        writer_thread.start()
+        try:
+            assert stream.write_started.wait(timeout=1.0)
+            abort_thread = threading.Thread(target=aborter)
+            abort_thread.start()
+            # The abort must not call into PortAudio while the chunk write is active.
+            assert not abort_done.wait(timeout=0.05)
+            assert stream.max_active_calls == 1
+            stream.release.set()
+            abort_thread.join(timeout=2.0)
+            writer_thread.join(timeout=2.0)
+        finally:
+            stream.release.set()
+            writer_thread.join(timeout=2.0)
+
+        assert abort_done.is_set()
+        assert writer_done.is_set()
+        assert stream.aborted == 1
+        assert len(stream.writes) == 1  # remainder of the slice dropped
+        assert stream.max_active_calls == 1  # never concurrent PortAudio calls
+        output.close()
+
+    def test_start_after_abort_allows_cue_write(self, monkeypatch) -> None:
+        output, stream = self.make_output(monkeypatch, sample_rate=48000, device_rate=48000)
+        try:
+            output.abort()
+            assert stream.aborted == 1
+            assert not stream.active
+
+            output.start()
+            assert stream.active
+            before = len(stream.writes)
+            output.write(np.zeros(round(48000 * 0.02), dtype=np.int16))
+            assert len(stream.writes) == before + 1
+        finally:
+            output.close()

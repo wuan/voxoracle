@@ -9,6 +9,7 @@ PortAudio. Tests never construct these classes; they inject fakes instead.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any, cast
 
 import numpy as np
@@ -20,6 +21,11 @@ from voxoracle.audio.resample import resample
 from voxoracle.config import AudioSettings
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Longest blocking device write for playback, in seconds. Barge-in aborts the
+#: stream between these short chunks instead of concurrently with a blocking
+#: PortAudio write (which corrupts ALSA stream state on the Pi 3).
+_WRITE_CHUNK_SECONDS = 0.02
 
 
 def _sounddevice() -> Any:
@@ -156,6 +162,8 @@ class SoundDeviceOutput:
             samplerate=device_rate,
             dtype="int16",
         )
+        self._lock = threading.Lock()
+        self._aborted = False
         self._stream.start()
         self._sample_rate = sample_rate
         _LOGGER.debug(
@@ -177,23 +185,46 @@ class SoundDeviceOutput:
         restart it so the next utterance plays. ``sounddevice`` raises if the
         stream is already active, so query ``active`` first.
         """
-        if not self._stream.active:
-            self._stream.start()
+        with self._lock:
+            self._aborted = False
+            if not self._stream.active:
+                self._stream.start()
 
     def write(self, samples: NDArray[np.int16]) -> None:
         prepared = resample(samples, self._sample_rate, self._device_rate)
-        self._stream.write(prepared.reshape(-1, 1))
+        frames = prepared.reshape(-1, 1)
+        chunk_frames = max(1, round(self._device_rate * _WRITE_CHUNK_SECONDS))
+        for start in range(0, frames.shape[0], chunk_frames):
+            if self._aborted:
+                return  # barge-in/stop: drop the remainder of the slice
+            part = frames[start : start + chunk_frames]
+            with self._lock:
+                if self._aborted:
+                    return
+                self._stream.write(part)
 
     def stop(self) -> None:
-        self._stream.stop()
+        with self._lock:
+            self._aborted = True
+            self._stream.stop()
 
     def abort(self) -> None:
-        """Abort playback, discarding buffered audio (``Pa_AbortStream``)."""
-        self._stream.abort()
+        """Abort playback, discarding buffered audio (``Pa_AbortStream``).
+
+        Serialized with :meth:`write`: an in-flight short chunk finishes first,
+        then the stream is aborted, so PortAudio is never called concurrently
+        from the event-loop and playback threads.
+        """
+        self._aborted = True
+        with self._lock:
+            if self._stream.active:
+                self._stream.abort()
 
     def close(self) -> None:
-        self._stream.stop()
-        self._stream.close()
+        with self._lock:
+            self._aborted = True
+            self._stream.stop()
+            self._stream.close()
 
 
 class SoundDeviceBackend:
