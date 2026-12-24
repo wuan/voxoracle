@@ -18,7 +18,7 @@
 
 ## 4. On-device verification
 
-- [ ] 4.1 Verify on the Raspberry Pi 3 that the cue is audible, the recorded utterance after the cue is clean (no chime/echo in the STT input), and tune `ECHO_GUARD_SECONDS` if needed; record the measured delay and guard value in the change notes
+- [x] 4.1 Verify on the Raspberry Pi 3 that the cue is audible, the recorded utterance after the cue is clean (no chime/echo in the STT input), and tune `ECHO_GUARD_SECONDS` if needed; record the measured delay and guard value in the change notes
 
 ## Workflow follow-up
 
