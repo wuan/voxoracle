@@ -9,6 +9,7 @@ import signal
 import pytest
 
 from voxoracle import cli
+from voxoracle.audio.cue import CuePlayer
 from voxoracle.config import Settings
 from voxoracle.session.build import ConfigurationError, SessionComponents, build_session
 
@@ -31,6 +32,27 @@ class _Closable:
 
     async def aclose(self) -> None:
         self.aclosed = True
+
+
+class _FakeOutput(_Closable):
+    sample_rate = 24000
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = 0
+        self.writes: list[object] = []
+
+    def start(self) -> None:
+        self.started += 1
+
+    def write(self, samples: object) -> None:
+        self.writes.append(samples)
+
+    def stop(self) -> None:
+        return None
+
+    def abort(self) -> None:
+        return None
 
 
 def test_session_components_aclose_closes_streams_and_clients() -> None:
@@ -197,7 +219,7 @@ def test_build_session_wires_streaming_detector_from_settings(tmp_path, monkeypa
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
     audio_in = _Closable()
-    audio_out = _Closable()
+    audio_out = _FakeOutput()
 
     class _FakeBackend:
         def __init__(self, settings: object) -> None:
@@ -239,7 +261,51 @@ def test_build_session_wires_streaming_detector_from_settings(tmp_path, monkeypa
 
     assert constructor_kwargs["threshold"] == settings.wakeword.threshold
     assert constructor_kwargs["model_name"] == "wakeword"
+    assert isinstance(components.session._cue, CuePlayer)  # type: ignore[attr-defined]
+    assert components.session._cue._output is audio_out  # type: ignore[attr-defined]
     asyncio.run(components.aclose())
+    assert audio_in.closed and audio_out.closed
+
+
+def test_build_session_omits_cue_when_disabled(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    audio_in = _Closable()
+    audio_out = _FakeOutput()
+
+    class _FakeBackend:
+        def __init__(self, settings: object) -> None:
+            pass
+
+        def open_configured_input(self) -> object:
+            return audio_in
+
+        def open_configured_output(self, sample_rate: int) -> object:
+            return audio_out
+
+    import voxoracle.audio.sounddevice_backend as backend_mod
+    import voxoracle.wakeword.detector as detector_mod
+
+    monkeypatch.setattr(backend_mod, "SoundDeviceBackend", _FakeBackend)
+    monkeypatch.setattr(detector_mod, "resolve_model_path", lambda *a, **k: tmp_path / "m.onnx")
+
+    class _FakeScorer:
+        model_name = "wakeword"
+
+        def predict(self, frame: object) -> dict[str, float]:
+            return {"wakeword": 0.0}
+
+        def reset(self) -> None:
+            return None
+
+    monkeypatch.setattr(detector_mod, "LiveKitWakeWordScorer", lambda path: _FakeScorer())
+
+    components = build_session(Settings(wakeword={"cue_sound": False}))
+    try:
+        assert components.session._cue is None  # type: ignore[attr-defined]
+    finally:
+        asyncio.run(components.aclose())
+
     assert audio_in.closed and audio_out.closed
 
 

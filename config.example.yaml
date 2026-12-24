@@ -42,6 +42,10 @@ wakeword:
   # Detection threshold in [0, 1]; higher reduces false activations. Override
   # with the optimal threshold from the trained model's eval output.
   threshold: 0.5
+  # Play a short confirmation chime after the wake word (and on barge-in)
+  # before recording starts. Set to false to record immediately with no cue
+  # or cue-echo drain delay.
+  cue_sound: true
 
 # Shared Mistral cloud credentials/endpoint, used by both STT (Voxtral) and TTS.
 # Prefer the environment (or a .env file) over this file for the key:

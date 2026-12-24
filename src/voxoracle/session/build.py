@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from voxoracle.audio.cue import Cue, CuePlayer, synthesize_cue
 from voxoracle.audio.protocols import AudioInput, AudioOutput
 from voxoracle.config import Settings, resolve_mistral_api_key, resolve_models_dir
 from voxoracle.docoracle.client import DocOracleClient
@@ -144,6 +145,10 @@ def build_session(settings: Settings) -> SessionComponents:
         audio_input.close()
         raise
     player = SpeechPlayer(synthesizer, audio_output)
+    cue: Cue | None = None
+    if settings.wakeword.cue_sound:
+        cue_samples = synthesize_cue(audio_output.sample_rate)
+        cue = CuePlayer(audio_output, cue_samples, audio_output.sample_rate)
 
     docoracle = DocOracleClient(
         base_url=settings.docoracle.url,
@@ -157,6 +162,7 @@ def build_session(settings: Settings) -> SessionComponents:
         transcriber=transcriber,
         client=docoracle,
         player=player,
+        cue=cue,
         config=SessionConfig(
             sample_rate=settings.audio.sample_rate,
             frame_samples=frame_samples,

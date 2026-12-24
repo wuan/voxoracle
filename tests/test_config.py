@@ -90,6 +90,22 @@ def test_wakeword_defaults(tmp_path, monkeypatch) -> None:
     assert settings.wakeword.threshold == 0.5
 
 
+def test_wakeword_cue_sound_default_enabled_and_disabled(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert load_settings().wakeword.cue_sound is True
+
+    config = tmp_path / "config.yaml"
+    config.write_text("wakeword:\n  cue_sound: true\n", encoding="utf-8")
+    assert load_settings(config).wakeword.cue_sound is True
+
+    config.write_text("wakeword:\n  cue_sound: false\n", encoding="utf-8")
+    assert load_settings(config).wakeword.cue_sound is False
+
+    monkeypatch.setenv("VXORACLE_WAKEWORD__CUE_SOUND", "false")
+    config.write_text("wakeword:\n  cue_sound: true\n", encoding="utf-8")
+    assert load_settings(config).wakeword.cue_sound is False
+
+
 def test_invalid_wakeword_threshold_is_rejected(tmp_path) -> None:
     config = tmp_path / "config.yaml"
     config.write_text("wakeword:\n  threshold: 1.5\n", encoding="utf-8")

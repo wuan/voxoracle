@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 from numpy.typing import NDArray
 
+from voxoracle.audio.cue import Cue
 from voxoracle.audio.endpoint import EndpointingSettings, record_utterance
 from voxoracle.audio.protocols import AudioInput, VoiceActivityDetector
 from voxoracle.docoracle.client import DocOracleError
@@ -56,6 +58,10 @@ _READ_ERROR_BACKOFF_SECONDS = 0.05
 #: Cap for the escalating read-error backoff: a permanently-gone device retries
 #: slowly (once per second) instead of flooding the log on every 50 ms.
 _READ_ERROR_MAX_BACKOFF_SECONDS = 1.0
+
+#: Extra microphone frames discarded after the confirmation cue so its room
+#: echo does not leak into the recorded utterance (~50 ms; tuned on the Pi 3).
+ECHO_GUARD_SECONDS = 0.05
 
 # On the Pi 3 (single Cortex-A53) the per-frame ``asyncio.to_thread`` dispatch
 # (~33/s on the always-on path) is a known cost; a single dedicated reader
@@ -152,6 +158,7 @@ class VoiceSession:
         client: QuestionAnswerer,
         player: Speaker,
         config: SessionConfig,
+        cue: Cue | None = None,
         prompts: Prompts | None = None,
         on_state: Callable[[SessionState], None] | None = None,
     ) -> None:
@@ -162,6 +169,7 @@ class VoiceSession:
         self._client = client
         self._player = player
         self._config = config
+        self._cue = cue
         self._prompts = prompts or Prompts()
         self._on_state = on_state
         self._state: SessionState | None = None
@@ -212,35 +220,45 @@ class VoiceSession:
         """
         max_seconds = self._config.max_record_seconds
         follow_up = False
+        cue = True
         while not self._stop.is_set():
             try:
-                after = await self._run_single_turn(max_seconds, follow_up=follow_up)
+                after = await self._run_single_turn(max_seconds, follow_up=follow_up, cue=cue)
             except Exception:
                 _LOGGER.exception("unexpected error during a voice turn; continuing")
                 return
             if after is _After.NEW_TURN:
                 max_seconds = self._config.max_record_seconds
                 follow_up = False
+                cue = True
                 continue
             if after is _After.FOLLOW_UP and self._config.follow_up_enabled:
                 max_seconds = self._config.follow_up_seconds
                 follow_up = True
+                cue = False
                 continue
             break
 
-    async def _run_single_turn(self, max_record_seconds: float, *, follow_up: bool) -> _After:
+    async def _run_single_turn(
+        self, max_record_seconds: float, *, follow_up: bool, cue: bool
+    ) -> _After:
         """Record, transcribe, ask and speak one question.
 
         ``follow_up`` marks a window opened after a previous answer, where a
-        silent window is normal and must not trigger a spoken prompt. A stop
-        request is checked between steps so shutdown does not run the remaining
-        transcribe/ask/speak work (or an error prompt) after Ctrl-C.
+        silent window is normal and must not trigger a spoken prompt. ``cue``
+        marks a wake-word or barge-in turn that plays the confirmation cue
+        before recording; follow-up windows do not. A stop request is checked
+        between steps so shutdown does not run the remaining transcribe/ask/
+        speak work (or an error prompt) after Ctrl-C.
         """
         _LOGGER.debug(
-            "recording utterance: max_seconds=%.1f follow_up=%s",
+            "recording utterance: max_seconds=%.1f follow_up=%s cue=%s",
             max_record_seconds,
             follow_up,
+            cue,
         )
+        if cue and self._cue is not None and not await self._cue_before_record():
+            return _After.IDLE
         samples = await self._record(max_record_seconds)
         if self._stop.is_set():
             return _After.IDLE
@@ -327,6 +345,30 @@ class VoiceSession:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, _READ_ERROR_MAX_BACKOFF_SECONDS)
         return None
+
+    async def _cue_before_record(self) -> bool:
+        """Play the confirmation cue, then drain its echo before recording.
+
+        The cue is best effort: a failure is logged and swallowed so the turn
+        still records the user's question. Frames captured while the cue played
+        plus :data:`ECHO_GUARD_SECONDS` are read through the session's existing
+        frame reader (the single reader of the input stream) and discarded.
+        Returns ``False`` when a stop is requested while draining.
+        """
+        assert self._cue is not None
+        try:
+            await self._cue.play()
+        except Exception:
+            _LOGGER.warning("confirmation cue failed; continuing to record", exc_info=True)
+        frames = math.ceil(
+            (self._cue.duration_seconds + ECHO_GUARD_SECONDS)
+            * self._config.sample_rate
+            / self._config.frame_samples
+        )
+        for _ in range(frames):
+            if await self._next_frame(context="draining cue echo") is None:
+                return False
+        return True
 
     async def _record(self, max_seconds: float) -> NDArray[np.int16] | None:
         """Capture one utterance, or ``None`` when no speech was detected.

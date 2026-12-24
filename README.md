@@ -359,6 +359,7 @@ audio:
 wakeword:
   model: wakeword             # <models_dir>/wakeword.onnx (required, see above)
   threshold: 0.5              # Detection threshold in [0, 1] (from model eval)
+  cue_sound: true             # Short confirmation chime after the wake word
 
 mistral:
   base_url: https://api.mistral.ai/v1   # Shared by STT and TTS
@@ -391,6 +392,12 @@ logging:
 `.env` file) rather than in `config.yaml`. Environment overrides use the
 `VXORACLE_` prefix with `__` between sections and keys, e.g.
 `VXORACLE_DOCORACLE__URL`, and the environment wins over `config.yaml`.
+
+With `wakeword.cue_sound: true` (default), VoxOracle plays a short confirmation
+chime after the wake word and on barge-in before recording starts, and drops
+microphone frames captured during the chime so it does not enter the utterance.
+Set `wakeword.cue_sound: false` (or `VXORACLE_WAKEWORD__CUE_SOUND=false`) to
+record immediately without playing the chime or waiting for its drain.
 
 For detailed diagnostics, set `logging.level: DEBUG` (or
 `VXORACLE_LOGGING__LEVEL=DEBUG`). Debug logs include audio stream settings,

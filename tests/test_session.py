@@ -8,6 +8,9 @@ whose first sample is :data:`WAKE` is what the fake wake-word detector fires on.
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
+from collections.abc import Callable
 
 import numpy as np
 
@@ -15,6 +18,7 @@ from voxoracle.docoracle.client import DocOracleTimeoutError
 from voxoracle.docoracle.models import AskRequest, AskResponse
 from voxoracle.mistral.errors import MistralServerError
 from voxoracle.session import Prompts, SessionConfig, SessionState, VoiceSession
+from voxoracle.session.machine import ECHO_GUARD_SECONDS
 from voxoracle.stt.protocol import AudioClip, Transcript
 
 SAMPLE_RATE = 16000
@@ -123,6 +127,29 @@ class FakeClient:
         return AskResponse(question=request.question, answer=self._answer)
 
 
+class FakeCue:
+    """Records cue playback; can run a hook or raise to exercise best effort."""
+
+    def __init__(
+        self,
+        duration_seconds: float = 0.12,
+        *,
+        error: Exception | None = None,
+        on_play: Callable[[], None] | None = None,
+    ) -> None:
+        self.duration_seconds = duration_seconds
+        self.calls = 0
+        self._error = error
+        self._on_play = on_play
+
+    async def play(self) -> None:
+        self.calls += 1
+        if self._on_play is not None:
+            self._on_play()
+        if self._error is not None:
+            raise self._error
+
+
 class FakePlayer:
     """Records spoken text; can block until interrupted to emulate playback."""
 
@@ -159,6 +186,7 @@ def build_session(
     transcriber: FakeTranscriber | None = None,
     client: FakeClient | None = None,
     player: FakePlayer | None = None,
+    cue: FakeCue | None = None,
     config: SessionConfig | None = None,
     barge_in: bool = True,
     on_state=None,
@@ -174,6 +202,7 @@ def build_session(
         transcriber=transcriber,
         client=client,
         player=player,
+        cue=cue,
         config=config
         or SessionConfig(sample_rate=SAMPLE_RATE, frame_samples=FRAME_SAMPLES, barge_in=barge_in),
         on_state=on_state,
@@ -199,6 +228,18 @@ def wake_then_question() -> list[np.ndarray]:
     needs 23 silence frames, after which ``record_utterance`` stops reading.
     """
     return [frame(WAKE), *speech_frames(7), *silence_frames(23)]
+
+
+#: First-sample marker for frames captured during the cue/echo window.
+CUE_ECHO = 777
+
+
+def cue_echo_frames(duration_seconds: float = 0.12) -> list[np.ndarray]:
+    """Frames the session drains after a cue of ``duration_seconds``."""
+    count = math.ceil(
+        (duration_seconds + ECHO_GUARD_SECONDS) * SAMPLE_RATE / FRAME_SAMPLES
+    )
+    return [frame(CUE_ECHO) for _ in range(count)]
 
 
 def test_full_turn_transitions_and_speaks_answer() -> None:
@@ -808,3 +849,183 @@ def test_session_config_follow_up_enabled_flag() -> None:
         follow_up=True,
         follow_up_seconds=0.0,
     ).follow_up_enabled
+
+
+def test_cue_plays_before_recording_on_wake_word() -> None:
+    audio = FakeAudioInput(
+        [frame(WAKE), *cue_echo_frames(), *speech_frames(7), *silence_frames(23)]
+    )
+    reads_at_cue: list[int] = []
+    cue = FakeCue(on_play=lambda: reads_at_cue.append(audio.reads))
+    states: list[SessionState] = []
+    session, _detector, transcriber, client, _player = build_session(audio, cue=cue)
+    session._on_state = stop_after_first_idle(session, states)
+
+    asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    assert cue.calls == 1
+    # The cue plays right after the wake read, before any drain/record read.
+    assert reads_at_cue == [1]
+    assert states[0] is SessionState.IDLE
+    assert states[1] is SessionState.RECORDING
+    assert client.questions == ["Wie funktioniert das?"]
+    clip = transcriber.calls[0].samples
+    assert int(clip[0]) == SPEECH
+    assert not np.isin(clip, [CUE_ECHO]).any()
+
+
+def test_cue_plays_on_barge_in_after_answer_is_interrupted() -> None:
+    events: list[str] = []
+    audio = FakeAudioInput(
+        [
+            frame(WAKE),
+            *cue_echo_frames(),
+            *speech_frames(7),
+            *silence_frames(23),
+            frame(WAKE),  # barge-in during SPEAKING
+            *cue_echo_frames(),
+            *speech_frames(7),
+            *silence_frames(23),
+        ]
+    )
+
+    class EventPlayer(FakePlayer):
+        async def speak(self, text: str, *, voice: str | None = None) -> None:
+            events.append("speak")
+            await super().speak(text, voice=voice)
+
+        def interrupt(self) -> None:
+            events.append("interrupt")
+            super().interrupt()
+
+    player = EventPlayer()
+    player.block_next_speak()  # first answer blocks until the barge-in interrupts
+    cue = FakeCue(on_play=lambda: events.append("cue"))
+    session, _detector, _transcriber, client, _player = build_session(
+        audio, player=player, cue=cue
+    )
+    session._on_state = stop_after_first_idle(session, [])
+
+    asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    assert cue.calls == 2
+    assert events == ["cue", "speak", "interrupt", "cue", "speak"]
+    assert client.questions == ["Wie funktioniert das?", "Wie funktioniert das?"]
+
+
+def test_cue_not_played_on_follow_up_question() -> None:
+    audio = FakeAudioInput(
+        [
+            frame(WAKE),
+            *cue_echo_frames(),
+            *speech_frames(7),
+            *silence_frames(23),
+            *speech_frames(7),
+            *silence_frames(23),  # follow-up question, no wake frame or cue
+        ]
+    )
+    cue = FakeCue()
+    session, _detector, _transcriber, client, _player = build_session(
+        audio,
+        cue=cue,
+        config=SessionConfig(
+            sample_rate=SAMPLE_RATE,
+            frame_samples=FRAME_SAMPLES,
+            barge_in=False,
+            follow_up=True,
+            follow_up_seconds=10.0,
+        ),
+    )
+    session._on_state = stop_after_first_idle(session, [])
+
+    asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    assert cue.calls == 1  # only the initial wake turn
+    assert client.questions == ["Wie funktioniert das?", "Wie funktioniert das?"]
+
+
+def test_cue_not_played_on_silent_follow_up() -> None:
+    audio = FakeAudioInput(
+        [frame(WAKE), *cue_echo_frames(), *speech_frames(7), *silence_frames(23)]
+    )
+    cue = FakeCue()
+    session, _detector, transcriber, client, player = build_session(
+        audio,
+        cue=cue,
+        config=SessionConfig(
+            sample_rate=SAMPLE_RATE,
+            frame_samples=FRAME_SAMPLES,
+            barge_in=False,
+            follow_up=True,
+            follow_up_seconds=0.3,
+        ),
+    )
+    session._on_state = stop_after_first_idle(session, [])
+
+    asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    assert cue.calls == 1
+    assert len(transcriber.calls) == 1
+    assert client.questions == ["Wie funktioniert das?"]
+    assert player.spoken == ["Es funktioniert so."]
+
+
+def test_drain_drops_cue_and_echo_frames_before_recording() -> None:
+    duration = 0.09
+    count = math.ceil((duration + ECHO_GUARD_SECONDS) * SAMPLE_RATE / FRAME_SAMPLES)
+    assert count == 5
+    timestamped = [frame(2000 + i) for i in range(count)]
+    audio = FakeAudioInput(
+        [frame(WAKE), *timestamped, *speech_frames(7), *silence_frames(23)]
+    )
+    session, _detector, transcriber, client, _player = build_session(
+        audio, cue=FakeCue(duration_seconds=duration)
+    )
+    session._on_state = stop_after_first_idle(session, [])
+
+    asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    clip = transcriber.calls[0].samples
+    assert clip.size == 7 * FRAME_SAMPLES
+    assert int(clip[0]) == SPEECH
+    assert not np.isin(clip, [2000 + i for i in range(count)]).any()
+    assert client.questions == ["Wie funktioniert das?"]
+
+
+def test_cue_failure_does_not_abort_turn(caplog) -> None:
+    audio = FakeAudioInput(
+        [frame(WAKE), *cue_echo_frames(), *speech_frames(7), *silence_frames(23)]
+    )
+    cue = FakeCue(error=RuntimeError("broken output"))
+    session, _detector, transcriber, client, player = build_session(audio, cue=cue)
+    session._on_state = stop_after_first_idle(session, [])
+
+    with caplog.at_level(logging.WARNING, logger="voxoracle.session.machine"):
+        asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    assert cue.calls == 1
+    assert len(transcriber.calls) == 1
+    assert client.questions == ["Wie funktioniert das?"]
+    assert player.spoken == ["Es funktioniert so."]
+    assert "confirmation cue failed" in caplog.text
+
+
+def test_without_cue_records_from_first_frame_without_drain() -> None:
+    audio = FakeAudioInput(wake_then_question())
+    session, _detector, transcriber, client, _player = build_session(
+        audio,
+        config=SessionConfig(
+            sample_rate=SAMPLE_RATE, frame_samples=FRAME_SAMPLES, barge_in=False
+        ),
+    )
+    session._on_state = stop_after_first_idle(session, [])
+
+    asyncio.run(asyncio.wait_for(session.run(), timeout=2.0))
+
+    assert len(transcriber.calls) == 1
+    clip = transcriber.calls[0].samples
+    assert clip.size == 7 * FRAME_SAMPLES
+    assert int(clip[0]) == SPEECH
+    assert client.questions == ["Wie funktioniert das?"]
+    # Wake read (1) + recording reads (7 speech + 23 silence): no drain reads.
+    assert audio.reads == 1 + 7 + 23

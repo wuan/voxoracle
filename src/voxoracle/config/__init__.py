@@ -46,6 +46,9 @@ class WakeWordSettings(BaseModel):
     models_dir: str = "models"
     # Detection threshold in [0, 1]; override from the trained model's eval.
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    # Play a short confirmation chime after the wake word (and on barge-in)
+    # before recording starts; disable to record immediately with no cue delay.
+    cue_sound: bool = True
 
 
 class MistralSettings(BaseModel):
