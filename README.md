@@ -304,6 +304,11 @@ logging:
 `VXORACLE_` prefix with `__` between sections and keys, e.g.
 `VXORACLE_DOCORACLE__URL`, and the environment wins over `config.yaml`.
 
+For detailed diagnostics, set `logging.level: DEBUG` (or
+`VXORACLE_LOGGING__LEVEL=DEBUG`). Debug logs include audio stream settings,
+wake-word scores against the configured threshold, session state transitions,
+and recording details.
+
 ```bash
 # .env
 MISTRAL_API_KEY=...            # or LLM_API_KEY (the key DocOracle already uses)

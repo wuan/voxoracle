@@ -17,6 +17,7 @@ model can be dropped into ``models/`` without code changes.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -24,6 +25,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from voxoracle.wakeword.errors import WakeWordError, WakeWordModelNotFoundError
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class WakeWordScorer(Protocol):
@@ -119,7 +122,23 @@ class StreamingWakeWordDetector(WakeWordDetector):
     def process(self, frame: NDArray[np.int16]) -> bool:
         """Feed one frame; return ``True`` when the wake word is detected."""
         scores = self._scorer.predict(frame)
-        return scores.get(self._model_name, 0.0) >= self._threshold
+        score = scores.get(self._model_name, 0.0)
+        if score > 0.0:
+            _LOGGER.debug(
+                "wake word score: model=%s score=%.4f threshold=%.2f",
+                self._model_name,
+                score,
+                self._threshold,
+            )
+        if score >= self._threshold:
+            _LOGGER.info(
+                "wake word detected: model=%s score=%.3f threshold=%.2f",
+                self._model_name,
+                score,
+                self._threshold,
+            )
+            return True
+        return False
 
     def reset(self) -> None:
         self._scorer.reset()

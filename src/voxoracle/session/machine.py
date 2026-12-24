@@ -236,13 +236,24 @@ class VoiceSession:
         request is checked between steps so shutdown does not run the remaining
         transcribe/ask/speak work (or an error prompt) after Ctrl-C.
         """
+        _LOGGER.debug(
+            "recording utterance: max_seconds=%.1f follow_up=%s",
+            max_record_seconds,
+            follow_up,
+        )
         samples = await self._record(max_record_seconds)
         if self._stop.is_set():
             return _After.IDLE
         if samples is None:
+            _LOGGER.debug("no speech detected while recording")
             if not follow_up:
                 await self._say(self._prompts.no_speech)
             return _After.IDLE
+        _LOGGER.debug(
+            "recorded %.2fs of audio (%d samples)",
+            samples.size / self._config.sample_rate,
+            samples.size,
+        )
 
         try:
             question = await self._transcribe(samples)
@@ -293,6 +304,7 @@ class VoiceSession:
             if frame is None or self._stop.is_set():
                 return False
             if self._detector.process(frame):
+                _LOGGER.debug("wake word triggered; starting a turn")
                 return True
             await asyncio.sleep(_IDLE_POLL_SECONDS)
         return False
@@ -434,6 +446,7 @@ class VoiceSession:
             if frame is None or stop.is_set() or self._stop.is_set():
                 return
             if self._detector.process(frame):
+                _LOGGER.debug("wake word triggered during playback; interrupting answer")
                 detected.set()
                 loop = asyncio.get_running_loop()
                 loop.call_soon_threadsafe(self._player.interrupt)

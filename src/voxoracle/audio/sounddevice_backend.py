@@ -8,6 +8,7 @@ PortAudio. Tests never construct these classes; they inject fakes instead.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, cast
 
 import numpy as np
@@ -17,6 +18,8 @@ from voxoracle.audio.errors import AudioError, DeviceNotFoundError
 from voxoracle.audio.protocols import DeviceInfo, DeviceKind
 from voxoracle.audio.resample import resample
 from voxoracle.config import AudioSettings
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _sounddevice() -> Any:
@@ -113,6 +116,13 @@ class SoundDeviceInput:
         self._stream.start()
         self._sample_rate = sample_rate
         self._frame_samples = frame_samples
+        _LOGGER.debug(
+            "input stream opened: device=%s capture_rate=%d target_rate=%d frame_samples=%d",
+            device,
+            self._device_rate,
+            sample_rate,
+            frame_samples,
+        )
 
     @property
     def sample_rate(self) -> int:
@@ -148,6 +158,12 @@ class SoundDeviceOutput:
         )
         self._stream.start()
         self._sample_rate = sample_rate
+        _LOGGER.debug(
+            "output stream opened: device=%s playback_rate=%d source_rate=%d",
+            device,
+            device_rate,
+            sample_rate,
+        )
 
     @property
     def sample_rate(self) -> int:

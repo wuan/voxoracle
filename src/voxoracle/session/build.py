@@ -111,6 +111,11 @@ def build_session(settings: Settings) -> SessionComponents:
             model_name=scorer.model_name,
             threshold=settings.wakeword.threshold,
         )
+        _LOGGER.debug(
+            "wake word detector ready: model=%s threshold=%.2f",
+            model_path,
+            settings.wakeword.threshold,
+        )
 
         mistral_client = MistralAudioClient(
             api_key,

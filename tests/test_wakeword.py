@@ -5,6 +5,7 @@ No audio hardware is required; fixture WAVs are synthetic (TTS-generated).
 
 from __future__ import annotations
 
+import logging
 import wave
 from pathlib import Path
 
@@ -100,6 +101,30 @@ class TestStreamingWakeWordDetector:
     def test_invalid_threshold_is_rejected(self) -> None:
         with pytest.raises(ValueError):
             StreamingWakeWordDetector(FakeScorer(0.5), "wakeword", threshold=2.0)
+
+    def test_trigger_logs_score_at_info(self, caplog: pytest.LogCaptureFixture) -> None:
+        _, detector = self.detector(0.81, threshold=0.7)
+        with caplog.at_level(logging.INFO, logger="voxoracle.wakeword.detector"):
+            assert detector.process(negative_frame()) is True
+        assert any(
+            "wake word detected" in record.message and "score=0.810" in record.message
+            for record in caplog.records
+        )
+
+    def test_below_threshold_logs_score_at_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        _, detector = self.detector(0.31, threshold=0.7)
+        with caplog.at_level(logging.DEBUG, logger="voxoracle.wakeword.detector"):
+            assert detector.process(negative_frame()) is False
+        assert any(
+            "wake word score" in record.message and "score=0.3100" in record.message
+            for record in caplog.records
+        )
+
+    def test_zero_score_does_not_spam_debug_log(self, caplog: pytest.LogCaptureFixture) -> None:
+        _, detector = self.detector(0.0)
+        with caplog.at_level(logging.DEBUG, logger="voxoracle.wakeword.detector"):
+            assert detector.process(negative_frame()) is False
+        assert "wake word score" not in caplog.text
 
 
 class TestResolveModelPath:
